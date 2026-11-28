@@ -43,5 +43,13 @@ public class Room {
     @Column(name = "updated_at", nullable = false)
     private OffsetDateTime updatedAt;
 
+    public Room(){}
 
+    public Room(UUID id, String code, String name, Integer capacity, Boolean active) {
+        this.id = id;
+        this.code = code;
+        this.name = name;
+        this.capacity = capacity;
+        this.active = active;
+    }
 }

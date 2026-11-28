@@ -19,4 +19,7 @@ public class RoomEquipment {
     @OnDelete(action = OnDeleteAction.CASCADE)
     @JoinColumn(name = "room_id", nullable = false)
     private Room room;
+
+    @Column(name="equipment_code")
+    private String equipmentCode;
 }

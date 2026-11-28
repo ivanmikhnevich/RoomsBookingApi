@@ -13,11 +13,11 @@ class AuditEventRepositoryTest extends AbstractRepositoryTest {
     @Autowired AuditEventRepository audit;
 
     @Test
-    void findTop100ByOrderByOccurredAtDesc() {
+    void findEveryByOrderByOccurredAtDesc() {
         em.persist(event("ROOM", "CREATE"));
         em.persist(event("ROOM", "UPDATE"));
         em.flush();
-        assertThat(audit.findTop100ByOrderByOccurredAtDesc()).hasSize(2);
+        assertThat(audit.findAllByOrderByOccurredAtDesc()).hasSize(2);
     }
 
     @Test

@@ -10,9 +10,11 @@ import java.util.UUID;
 
 @Repository
 public interface BookingRepository extends JpaRepository<Booking, UUID>{
+    List<Booking> findAll();
     List<Booking> findAllByOwnerSubject(String ownerSubject);
     List<Booking> findAllByOwnerSubjectAndStartAtAfter(String OwnerSubject, OffsetDateTime now);
     List<Booking> findAllByRoomIdOrderByStartAtAsc(UUID roomId);
     boolean existsByIdAndStartAtAfter(UUID id, OffsetDateTime now);
     boolean existsByIdAndOwnerSubject(UUID id, String ownerSubject);
+
 }
