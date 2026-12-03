@@ -1,6 +1,8 @@
 package ivanmikhnevich.orderapi.dao;
 
+import ivanmikhnevich.orderapi.config.OfficeProperties;
 import ivanmikhnevich.orderapi.enums.BookingStatus;
+import ivanmikhnevich.orderapi.utils.DateTimeConverter;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
@@ -8,7 +10,9 @@ import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.UUID;
 
 @Getter
@@ -29,10 +33,10 @@ public class Booking {
     private String ownerSubject;
 
     @Column(name = "start_at", nullable = false)
-    private OffsetDateTime startAt;
+    private LocalDateTime startAt;
 
     @Column(name = "end_at", nullable = false)
-    private OffsetDateTime endAt;
+    private LocalDateTime endAt;
 
     @Column(name = "attendees", nullable = false)
     private Integer attendees;
@@ -52,11 +56,25 @@ public class Booking {
     @CreationTimestamp
     @ColumnDefault("now()")
     @Column(name = "created_at", nullable = false)
-    private OffsetDateTime createdAt;
+    private LocalDateTime createdAt;
 
     @UpdateTimestamp
     @ColumnDefault("now()")
     @Column(name = "updated_at", nullable = false)
-    private OffsetDateTime updatedAt;
+    private LocalDateTime updatedAt;
+
+
+    public OffsetDateTime getOffsetDTStartAt(){
+        return DateTimeConverter.toOffsetDateTime(startAt, getTimeZone());
+    }
+
+    public OffsetDateTime getOffsetDTEndAt(){
+        return DateTimeConverter.toOffsetDateTime(endAt, getTimeZone());
+    }
+
+    private ZoneId getTimeZone(){
+        OfficeProperties officeProperties = new OfficeProperties();
+        return officeProperties.zoneId();
+    }
 
 }

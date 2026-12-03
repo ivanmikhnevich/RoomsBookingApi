@@ -12,4 +12,5 @@ import java.util.UUID;
 @Repository
 public interface RoomDateOverrideRepository extends JpaRepository<RoomDateOverride, RoomDateOverrideId> {
     Optional<RoomDateOverride> findByIdRoomIdAndIdLocalDate(UUID roomId, LocalDate localDate);
+    Optional<RoomDateOverride> findById(RoomDateOverrideId index);
 }

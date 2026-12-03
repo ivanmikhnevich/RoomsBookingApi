@@ -19,4 +19,5 @@ public class UnprocessableEntityException extends ApiException {
     public static UnprocessableEntityException bookingRuleViolation(String details) {
         return new UnprocessableEntityException("BOOKING_RULE_VIOLATION", "Booking rules violation: " + details);
     }
+
 }

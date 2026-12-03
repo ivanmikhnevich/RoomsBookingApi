@@ -33,5 +33,7 @@ public class RoomWeeklyHour {
     @Column(name = "close_time")
     private LocalTime closeTime;
 
+    @Column(name = "day_of_week")
+    private short dayOfWeek;
 
 }
