@@ -1,12 +1,9 @@
 package ivanmikhnevich.orderapi.dto;
 
 import ivanmikhnevich.orderapi.dao.Booking;
-import ivanmikhnevich.orderapi.utils.DateTimeConverter;
 import lombok.Data;
 
-import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.util.UUID;
 
 @Data
@@ -19,6 +16,7 @@ public class BookingResponse {
     private String status;
     private Integer version;
     private String purpose;
+    private String owner;
 
     public static BookingResponse from(Booking booking) {
         if (booking == null) return null;
@@ -29,6 +27,7 @@ public class BookingResponse {
         dto.endAt = booking.getOffsetDTEndAt();
         dto.purpose = booking.getPurpose();
         dto.version = booking.getVersion();
+        dto.owner = booking.getOwnerSubject();
         return dto;
     }
 

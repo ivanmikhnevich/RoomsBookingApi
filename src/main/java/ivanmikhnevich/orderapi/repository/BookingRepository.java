@@ -17,10 +17,6 @@ public interface BookingRepository extends JpaRepository<Booking, UUID>{
     List<Booking> findAll();
     Optional<Booking> findById(UUID id);
     List<Booking> findAllByOwnerSubject(String ownerSubject);
-    List<Booking> findAllByOwnerSubjectAndStartAtAfter(String OwnerSubject, OffsetDateTime now);
-    List<Booking> findAllByRoomIdOrderByStartAtAsc(UUID roomId);
-    boolean existsByIdAndStartAtAfter(UUID id, OffsetDateTime now);
-    boolean existsByIdAndOwnerSubject(UUID id, String ownerSubject);
 
     @Query("""
         SELECT COUNT(b) > 0 FROM Booking b
@@ -34,4 +30,14 @@ public interface BookingRepository extends JpaRepository<Booking, UUID>{
             @Param("startAt") LocalDateTime startAt,
             @Param("endAt") LocalDateTime endAt
     );
+
+    @Query("""
+    SELECT COUNT(b) > 0 FROM Booking b
+    WHERE b.room.id = :roomId
+      AND b.id <> :excludeId
+      AND b.status = 'CONFIRMED'
+      AND b.startAt < :endAt
+      AND b.endAt   > :startAt
+    """)
+    boolean existsOverlappingBookingForOther(UUID roomId, UUID excludeId, LocalDateTime startAt, LocalDateTime endAt);
 }

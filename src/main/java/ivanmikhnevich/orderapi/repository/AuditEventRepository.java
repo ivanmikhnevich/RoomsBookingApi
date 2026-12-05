@@ -12,4 +12,5 @@ import java.util.UUID;
 public interface AuditEventRepository extends JpaRepository<AuditEvent, Long> {
     List<AuditEvent> findAllByObjectTypeAndObjectIdOrderByOccurredAtDesc(String objectType, UUID objectId);
     List<AuditEvent> findAllByOrderByOccurredAtDesc();
+    List<AuditEvent> findAllByOrderByOccurredAtAsc();
 }

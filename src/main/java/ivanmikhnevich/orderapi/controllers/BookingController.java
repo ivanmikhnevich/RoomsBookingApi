@@ -5,6 +5,7 @@ import ivanmikhnevich.orderapi.dao.RoomDateOverrideId;
 import ivanmikhnevich.orderapi.dto.BookingRequest;
 import ivanmikhnevich.orderapi.dto.BookingResponse;
 import ivanmikhnevich.orderapi.services.BookingService;
+import ivanmikhnevich.orderapi.utils.CurrentUserProvider;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -20,35 +21,38 @@ import java.util.UUID;
 public class BookingController {
 
     private final BookingService bookingService;
+    private final CurrentUserProvider currentUserProvider;
 
     @PostMapping("/bookings")
-    public ResponseEntity<BookingResponse> makeBooking(@RequestBody BookingRequest request){
-        Booking created = bookingService.createBooking(request, "I'm owner");
-        URI location = ServletUriComponentsBuilder.fromCurrentRequest().path("/{id}").buildAndExpand(created.getId()).toUri();
+    public ResponseEntity<BookingResponse> makeBooking(@RequestBody BookingRequest request) {
+        Booking created = bookingService.createBooking(request, currentUserProvider.getSubject());
+        URI location = ServletUriComponentsBuilder.fromCurrentRequest()
+                .path("/{id}").buildAndExpand(created.getId()).toUri();
         return ResponseEntity.created(location).body(BookingResponse.from(created));
     }
 
+    //Admin can use this one to look at the bookings of a defined one person
     @GetMapping("/bookings/me")
-    public ResponseEntity<List<Booking>> getMyBookings(@RequestBody String owner){
-        List<Booking> ownerBookings = bookingService.getAllOwnerBookings(owner);
+    public ResponseEntity<List<Booking>> getOwnerBookings(@RequestParam String owner) {
+        List<Booking> ownerBookings = bookingService.getAllOwnerBookings(currentUserProvider.getSubject(), owner, currentUserProvider.isAdmin());
         return ResponseEntity.ok(ownerBookings);
     }
 
     @GetMapping("/bookings/{id}")
-    public ResponseEntity<Booking> getBooking(@RequestBody UUID bookingId){
-        Booking booking = bookingService.getBookingById(bookingId);
+    public ResponseEntity<Booking> getBooking(@PathVariable UUID id) {
+        Booking booking = bookingService.getBookingForUser(id, currentUserProvider.getSubject(), currentUserProvider.isAdmin());
         return ResponseEntity.ok(booking);
     }
 
     @PatchMapping("/bookings/{id}")
-    public ResponseEntity<Booking> postponeBooking(@RequestBody UUID bookingId, @RequestBody RoomDateOverrideId roomId, @RequestBody OffsetDateTime startAt, @RequestBody OffsetDateTime endAt, @RequestBody Integer expectedVersion){
-        Booking changedBooking = bookingService.postponeBooking(bookingId, roomId, startAt, endAt, expectedVersion);
+    public ResponseEntity<Booking> postponeBooking(@PathVariable UUID id, @RequestParam UUID roomId, @RequestParam OffsetDateTime startAt, @RequestParam OffsetDateTime endAt, @RequestParam Integer expectedVersion){
+        Booking changedBooking = bookingService.postponeBooking(id, roomId, startAt, endAt, expectedVersion, currentUserProvider.getSubject(), currentUserProvider.isAdmin());
         return ResponseEntity.ok(changedBooking);
     }
 
     @PostMapping("/bookings/{id}/cancel")
-    public ResponseEntity<Booking> calloffBooking(@RequestBody UUID bookingId, @RequestBody Integer expectedVersion){
-        Booking cancelledBooking = bookingService.cancelBooking(bookingId, expectedVersion);
+    public ResponseEntity<Booking> calloffBooking(@PathVariable UUID id, @RequestParam Integer expectedVersion){
+        Booking cancelledBooking = bookingService.cancelBooking(id, expectedVersion, currentUserProvider.getSubject(), currentUserProvider.isAdmin());
         return ResponseEntity.ok(cancelledBooking);
     }
 

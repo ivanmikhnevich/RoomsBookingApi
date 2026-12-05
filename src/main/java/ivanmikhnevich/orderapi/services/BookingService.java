@@ -5,6 +5,7 @@ import ivanmikhnevich.orderapi.dao.*;
 import ivanmikhnevich.orderapi.dto.BookingRequest;
 import ivanmikhnevich.orderapi.enums.BookingStatus;
 import ivanmikhnevich.orderapi.exceptions.sub_exceptions.ConflictException;
+import ivanmikhnevich.orderapi.exceptions.sub_exceptions.ForbiddenException;
 import ivanmikhnevich.orderapi.exceptions.sub_exceptions.NotFoundException;
 import ivanmikhnevich.orderapi.exceptions.sub_exceptions.UnprocessableEntityException;
 import ivanmikhnevich.orderapi.repository.BookingRepository;
@@ -40,12 +41,22 @@ public class BookingService {
         return bookingRepository.findById(id).orElseThrow(NotFoundException::bookingNotFound);
     }
 
-    public List<Booking> getAllOwnerBookings(String owner){
+    public Booking getBookingForUser(UUID id, String user, boolean isAdmin){
+        Booking booking = bookingRepository.findById(id).orElseThrow(NotFoundException::bookingNotFound);
+        if(!booking.getOwnerSubject().equals(user) && !isAdmin) throw new ForbiddenException("You can't watch bookings that made another person.");
+        return booking;
+    }
+
+    public List<Booking> getAllOwnerBookings(String user, String owner, boolean isAdmin){
         List<Booking> bookings = bookingRepository.findAllByOwnerSubject(owner);
+        if (!user.equals(owner) && !isAdmin) {
+            throw new ForbiddenException("You can't watch bookings that made another person.");
+        }
         if(bookings.isEmpty())throw NotFoundException.bookingNotFound();
         return bookings;
     }
 
+    //No need to check for admin role because of following security config row: .requestMatchers("/admin/**").hasRole("ADMIN")
     public List<Booking> getAllBookings(){
         return bookingRepository.findAll();
     }
@@ -118,37 +129,50 @@ public class BookingService {
         }
     }
 
-    public Booking postponeBooking(UUID bookingId, RoomDateOverrideId roomId, OffsetDateTime startAt, OffsetDateTime endAt, Integer expectedVersion){
+    public Booking postponeBooking(UUID bookingId, UUID roomId, OffsetDateTime startAt, OffsetDateTime endAt, Integer expectedVersion, String user, boolean isAdmin) {
         Booking postponedBooking = bookingRepository.findById(bookingId).orElseThrow(NotFoundException::bookingNotFound);
-        RoomDateOverride room = roomDateOverrideRepository.findById(roomId).orElseThrow(NotFoundException::roomNotFound);
+
+        if (!isAdmin && !postponedBooking.getOwnerSubject().equals(user)) throw NotFoundException.bookingNotFound();
+
+        Room room = roomRepository.findById(roomId).orElseThrow(NotFoundException::roomNotFound);
         LocalDateTime newBookingStart = DateTimeConverter.toLocalDateTime(startAt, officeZone);
-        LocalDateTime newBookingEnd = DateTimeConverter.toLocalDateTime(endAt, officeZone);
-        LocalTime newStartTime = newBookingStart.toLocalTime();
-        LocalTime newEndTime = newBookingEnd.toLocalTime();
-        LocalTime roomOpens = room.getOpenTime();
-        LocalTime roomCloses = room.getCloseTime();
+        LocalDateTime newBookingEnd   = DateTimeConverter.toLocalDateTime(endAt, officeZone);
 
-        if(Boolean.FALSE.equals(room.getRoom().getActive())) throw ConflictException.roomUnavailable();
-        if(!expectedVersion.equals(postponedBooking.getVersion())) throw ConflictException.staleBookingVersion();
-        if(!OffsetDateTime.now(officeZone).isBefore(DateTimeConverter.toOffsetDateTime(postponedBooking.getStartAt(), officeZone))) throw ConflictException.bookingAlreadyStarted();
-        if(!startAt.isBefore(endAt)) throw UnprocessableEntityException.bookingRuleViolation("Start time couldn't be after end time");
-        if(newStartTime.isBefore(roomOpens) || newEndTime.isAfter(roomCloses)) throw UnprocessableEntityException.outsideWorkingHours();
-        boolean isOverlapping = bookingRepository.existsOverlappingBooking(roomId.getRoomId(), newBookingStart, newBookingEnd);
-        if(isOverlapping) throw ConflictException.roomUnavailable();
-        if(newBookingStart.isBefore(LocalDateTime.now())) throw UnprocessableEntityException.bookingRuleViolation("Can't book the room at the moment before current.");
-        if(!postponedBooking.getStatus().equals(BookingStatus.CONFIRMED)) throw UnprocessableEntityException.bookingRuleViolation("Cancelled or completed booking can't be postponed");
-        if(postponedBooking.getAttendees() != null) throw UnprocessableEntityException.bookingRuleViolation("Can't book a room for none attendees.");
-        if(postponedBooking.getAttendees() <= room.getRoom().getCapacity()) throw UnprocessableEntityException.bookingRuleViolation("Too many attendees, room supports only " + room.getRoom().getCapacity() + " attendees simultaneously");
+        if (Boolean.FALSE.equals(room.getActive())) throw ConflictException.roomUnavailable();
+        if (!expectedVersion.equals(postponedBooking.getVersion())) throw ConflictException.staleBookingVersion();
+        if (!LocalDateTime.now(officeZone).isBefore(postponedBooking.getStartAt())) {
+            throw ConflictException.bookingAlreadyStarted();
+        }
+        if (!startAt.isBefore(endAt)) {
+            throw UnprocessableEntityException.bookingRuleViolation("Start time couldn't be after end time");
+        }
+        if (newBookingStart.isBefore(LocalDateTime.now(officeZone))) {
+            throw UnprocessableEntityException.bookingRuleViolation("Can't book the room at the moment before current.");
+        }
+        if (!postponedBooking.getStatus().equals(BookingStatus.CONFIRMED)) {
+            throw UnprocessableEntityException.bookingRuleViolation("Cancelled or completed booking can't be postponed");
+        }
 
-        postponedBooking.setStartAt(DateTimeConverter.toLocalDateTime(startAt, officeZone));
-        postponedBooking.setEndAt(DateTimeConverter.toLocalDateTime(endAt, officeZone));
+        validateWorkingHours(roomId, newBookingStart, newBookingEnd);
+
+        boolean isOverlapping = bookingRepository.existsOverlappingBookingForOther(roomId, postponedBooking.getId(), newBookingStart, newBookingEnd);
+        if (isOverlapping) throw ConflictException.roomUnavailable();
+        if (postponedBooking.getAttendees() == null) throw UnprocessableEntityException.bookingRuleViolation("Can't book a room for none attendees.");
+        if (postponedBooking.getAttendees() > room.getCapacity()) {
+            throw UnprocessableEntityException.bookingRuleViolation("Too many attendees, room supports only " + room.getCapacity() + " attendees simultaneously");
+        }
+
+        postponedBooking.setRoom(room);
+        postponedBooking.setStartAt(newBookingStart);
+        postponedBooking.setEndAt(newBookingEnd);
 
         return bookingRepository.save(postponedBooking);
     }
 
-    public Booking cancelBooking(UUID bookingId, Integer expectedVersion) {
+    public Booking cancelBooking(UUID bookingId, Integer expectedVersion, String user, boolean isAdmin) {
         Booking cancelBooking = bookingRepository.findById(bookingId).orElseThrow(NotFoundException::bookingNotFound);
 
+        if(!cancelBooking.getOwnerSubject().equals(user) && !isAdmin) throw new ForbiddenException("You have no rights to cancel bookings belonged to another users");
         if(cancelBooking.getStatus() == BookingStatus.CANCELLED) return cancelBooking;
         if(!expectedVersion.equals(cancelBooking.getVersion())) throw ConflictException.staleBookingVersion();
         if(cancelBooking.getStatus().equals(BookingStatus.COMPLETED)) throw  UnprocessableEntityException.bookingRuleViolation("Can't cancel completed booking");
