@@ -44,7 +44,6 @@ public class RoomController {
     //Admin
     @PostMapping("/admin/rooms")
     public ResponseEntity<Room> createRoomAndSchedule(@RequestBody RoomCreateRequest request){
-
         Room newRoom = roomService.createRoomAndSchedule(request.getId(), request.getCode(), request.getName(),
                 request.getCapacity(), request.getActive(), currentUser.isAdmin()
         );
@@ -55,8 +54,7 @@ public class RoomController {
     @PatchMapping("/admin/rooms/{id}")
     @ResponseStatus(HttpStatus.OK)
     public Room changeRoomOrSchedule(@PathVariable UUID id, @RequestBody RoomUpdateRequest request){
-        Room updateRoom = roomService.updateRoom(id, request, currentUser.isAdmin());
-        return updateRoom;
+        return roomService.updateRoom(id, request, currentUser.isAdmin());
     }
 
     @PostMapping("/admin/rooms/{id}/deactivate")

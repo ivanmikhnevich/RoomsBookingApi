@@ -1,8 +1,11 @@
 package ivanmikhnevich.orderapi.services;
 
+import ivanmikhnevich.orderapi.audit.AuditRecorder;
 import ivanmikhnevich.orderapi.config.OfficeProperties;
+import ivanmikhnevich.orderapi.constants.AuditConstants;
 import ivanmikhnevich.orderapi.dao.*;
 import ivanmikhnevich.orderapi.dto.BookingRequest;
+import ivanmikhnevich.orderapi.dto.snapshots.BookingSnapshot;
 import ivanmikhnevich.orderapi.enums.BookingStatus;
 import ivanmikhnevich.orderapi.exceptions.sub_exceptions.ConflictException;
 import ivanmikhnevich.orderapi.exceptions.sub_exceptions.ForbiddenException;
@@ -26,14 +29,16 @@ public class BookingService {
     private final RoomRepository roomRepository;
     private final RoomWeeklyHourRepository roomWeeklyHoursRepository;
     private final RoomDateOverrideRepository roomDateOverrideRepository;
+    private final AuditRecorder auditRecorder;
     private final ZoneId officeZone;
 
     public BookingService(BookingRepository bookingRepository, RoomRepository roomRepository, RoomWeeklyHourRepository weeklyHoursRepository,
-                          RoomDateOverrideRepository dateOverrideRepository, OfficeProperties officeProperties) {
+                          RoomDateOverrideRepository dateOverrideRepository, AuditRecorder auditRecorder, OfficeProperties officeProperties) {
         this.bookingRepository = bookingRepository;
         this.roomRepository = roomRepository;
         this.roomWeeklyHoursRepository = weeklyHoursRepository;
         this.roomDateOverrideRepository = dateOverrideRepository;
+        this.auditRecorder = auditRecorder;
         this.officeZone = officeProperties.zoneId();
     }
 
@@ -85,7 +90,13 @@ public class BookingService {
         booking.setStatus(BookingStatus.CONFIRMED);
         booking.setVersion(0);
 
-        return bookingRepository.save(booking);
+        Booking saved = bookingRepository.save(booking);
+
+        auditRecorder.record(AuditConstants.OBJECT_BOOKING, saved.getId(), AuditConstants.ACTION_CREATE,
+                ownerSubject, null, BookingSnapshot.of(saved, officeZone)
+        );
+
+        return saved;
     }
     private void validateWorkingHours(UUID roomId, LocalDateTime startAt, LocalDateTime endAt) {
 
@@ -130,17 +141,17 @@ public class BookingService {
     }
 
     public Booking postponeBooking(UUID bookingId, UUID roomId, OffsetDateTime startAt, OffsetDateTime endAt, Integer expectedVersion, String user, boolean isAdmin) {
-        Booking postponedBooking = bookingRepository.findById(bookingId).orElseThrow(NotFoundException::bookingNotFound);
+        Booking postponeBooking = bookingRepository.findById(bookingId).orElseThrow(NotFoundException::bookingNotFound);
 
-        if (!isAdmin && !postponedBooking.getOwnerSubject().equals(user)) throw NotFoundException.bookingNotFound();
+        if (!isAdmin && !postponeBooking.getOwnerSubject().equals(user)) throw NotFoundException.bookingNotFound();
 
         Room room = roomRepository.findById(roomId).orElseThrow(NotFoundException::roomNotFound);
         LocalDateTime newBookingStart = DateTimeConverter.toLocalDateTime(startAt, officeZone);
         LocalDateTime newBookingEnd   = DateTimeConverter.toLocalDateTime(endAt, officeZone);
 
         if (Boolean.FALSE.equals(room.getActive())) throw ConflictException.roomUnavailable();
-        if (!expectedVersion.equals(postponedBooking.getVersion())) throw ConflictException.staleBookingVersion();
-        if (!LocalDateTime.now(officeZone).isBefore(postponedBooking.getStartAt())) {
+        if (!expectedVersion.equals(postponeBooking.getVersion())) throw ConflictException.staleBookingVersion();
+        if (!LocalDateTime.now(officeZone).isBefore(postponeBooking.getStartAt())) {
             throw ConflictException.bookingAlreadyStarted();
         }
         if (!startAt.isBefore(endAt)) {
@@ -149,24 +160,38 @@ public class BookingService {
         if (newBookingStart.isBefore(LocalDateTime.now(officeZone))) {
             throw UnprocessableEntityException.bookingRuleViolation("Can't book the room at the moment before current.");
         }
-        if (!postponedBooking.getStatus().equals(BookingStatus.CONFIRMED)) {
+        if (!postponeBooking.getStatus().equals(BookingStatus.CONFIRMED)) {
             throw UnprocessableEntityException.bookingRuleViolation("Cancelled or completed booking can't be postponed");
         }
 
         validateWorkingHours(roomId, newBookingStart, newBookingEnd);
 
-        boolean isOverlapping = bookingRepository.existsOverlappingBookingForOther(roomId, postponedBooking.getId(), newBookingStart, newBookingEnd);
+        boolean isOverlapping = bookingRepository.existsOverlappingBookingForOther(roomId, postponeBooking.getId(), newBookingStart, newBookingEnd);
         if (isOverlapping) throw ConflictException.roomUnavailable();
-        if (postponedBooking.getAttendees() == null) throw UnprocessableEntityException.bookingRuleViolation("Can't book a room for none attendees.");
-        if (postponedBooking.getAttendees() > room.getCapacity()) {
+        if (postponeBooking.getAttendees() == null) throw UnprocessableEntityException.bookingRuleViolation("Can't book a room for none attendees.");
+        if (postponeBooking.getAttendees() > room.getCapacity()) {
             throw UnprocessableEntityException.bookingRuleViolation("Too many attendees, room supports only " + room.getCapacity() + " attendees simultaneously");
         }
 
-        postponedBooking.setRoom(room);
-        postponedBooking.setStartAt(newBookingStart);
-        postponedBooking.setEndAt(newBookingEnd);
+        BookingSnapshot before = BookingSnapshot.of(postponeBooking, officeZone);
 
-        return bookingRepository.save(postponedBooking);
+        postponeBooking.setRoom(room);
+        postponeBooking.setStartAt(newBookingStart);
+        postponeBooking.setEndAt(newBookingEnd);
+        Booking saved = bookingRepository.save(postponeBooking);
+
+        BookingSnapshot after = BookingSnapshot.of(postponeBooking, officeZone);
+
+        auditRecorder.record(
+                AuditConstants.OBJECT_BOOKING,
+                saved.getId(),
+                AuditConstants.ACTION_POSTPONE,
+                user,
+                before,
+                after
+        );
+
+        return saved;
     }
 
     public Booking cancelBooking(UUID bookingId, Integer expectedVersion, String user, boolean isAdmin) {
@@ -178,8 +203,22 @@ public class BookingService {
         if(cancelBooking.getStatus().equals(BookingStatus.COMPLETED)) throw  UnprocessableEntityException.bookingRuleViolation("Can't cancel completed booking");
         if(!OffsetDateTime.now(officeZone).isBefore(DateTimeConverter.toOffsetDateTime(cancelBooking.getStartAt(), officeZone))) throw ConflictException.bookingAlreadyStarted();
 
-        cancelBooking.setStatus(BookingStatus.CANCELLED);
+        BookingSnapshot before = BookingSnapshot.of(cancelBooking, officeZone);
 
-        return bookingRepository.save(cancelBooking);
+        cancelBooking.setStatus(BookingStatus.CANCELLED);
+        Booking saved = bookingRepository.save(cancelBooking);
+
+        BookingSnapshot after = BookingSnapshot.of(cancelBooking, officeZone);
+
+        auditRecorder.record(
+                AuditConstants.OBJECT_BOOKING,
+                saved.getId(),
+                AuditConstants.ACTION_POSTPONE,
+                user,
+                before,
+                after
+        );
+
+        return saved;
     }
 }
